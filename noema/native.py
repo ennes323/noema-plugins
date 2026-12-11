@@ -59,16 +59,20 @@ def listing(target, marketplace=False):
                 raise ValueError("listing row is not an object")
             if marketplace:
                 name = row.get("name")
-                if not isinstance(name, str) or not release.ID.fullmatch(name) or name in seen:
-                    raise ValueError("missing/duplicate marketplace identity")
+                if not isinstance(name, str) or not name:
+                    raise ValueError("missing marketplace identity")
                 if target == "claude":
                     kind = row.get("source")
                     source = row.get("path") if kind == "directory" else row.get("repo") if kind == "github" else row.get("url")
                 else:
                     raw = row.get("marketplaceSource")
-                    if not isinstance(raw, dict) or not isinstance(row.get("root"), str):
-                        raise ValueError("missing marketplace source/root")
-                    kind, source = raw.get("sourceType"), raw.get("source")
+                    kind, source = (raw.get("sourceType"), raw.get("source")) if isinstance(raw, dict) else (None, None)
+                if name != "noema":
+                    # Other marketplaces are read only for their name and the source that they state.
+                    items.append({"name": name, "kind": kind, "source": source})
+                    continue
+                if name in seen or (target == "codex" and (kind is None or not isinstance(row.get("root"), str))):
+                    raise ValueError("duplicate noema marketplace or missing source/root")
                 kinds = ("directory", "git", "github") if target == "claude" else ("local", "git")
                 if not isinstance(source, str) or not source or kind not in kinds:
                     raise ValueError("cannot establish marketplace source")
@@ -78,13 +82,25 @@ def listing(target, marketplace=False):
                 seen.add(name)
             else:
                 identity = row.get("id" if target == "claude" else "pluginId")
-                if not isinstance(identity, str) or identity.count("@") != 1:
+                if not isinstance(identity, str) or "@" not in identity:
                     raise ValueError("missing installed identity")
-                name, market = identity.split("@")
-                if target == "claude" and market == "builtin":
-                    # Claude Code lists its built-in plugins with version "unknown"; no marketplace owns them.
-                    continue
+                name, market = identity.rsplit("@", 1)
                 scope = row.get("scope") if target == "claude" else "user"
+                if market != "noema":
+                    # Rows of other marketplaces are read only for their identity.
+                    # Claude also lists built-in and account-synced plugins. They have no
+                    # install path or no install scope, and no marketplace owns them.
+                    if target == "claude" and (scope not in ("user", "project", "local")
+                                               or not isinstance(row.get("installPath"), str)):
+                        continue
+                    # Codex also lists remote connector plugins. They have no local payload.
+                    if target == "codex" and not (isinstance(row.get("source"), dict) and row["source"].get("source") == "local"):
+                        continue
+                    items.append({"id": name, "marketplace": market, "scope": scope,
+                                  "version": row.get("version"), "enabled": row.get("enabled"),
+                                  "source": None, "read_from_folder": row.get("readFromFolder"),
+                                  "project_path": row.get("projectPath"), "native": row})
+                    continue
                 if (not release.ID.fullmatch(name) or not release.ID.fullmatch(market)
                         or scope not in ("user", "project", "local")
                         or type(row.get("enabled")) is not bool
