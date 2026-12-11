@@ -81,6 +81,9 @@ def listing(target, marketplace=False):
                 if not isinstance(identity, str) or identity.count("@") != 1:
                     raise ValueError("missing installed identity")
                 name, market = identity.split("@")
+                if target == "claude" and market == "builtin":
+                    # Claude Code lists its built-in plugins with version "unknown"; no marketplace owns them.
+                    continue
                 scope = row.get("scope") if target == "claude" else "user"
                 if (not release.ID.fullmatch(name) or not release.ID.fullmatch(market)
                         or scope not in ("user", "project", "local")
