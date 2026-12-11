@@ -1,0 +1,22 @@
+{
+  "name": "noema",
+  "interface": {
+    "displayName": "noema"
+  },
+  "plugins": [
+    {
+      "name": "noema-orchestrate",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex/noema-orchestrate"
+      }
+    },
+    {
+      "name": "noema-docs",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex/noema-docs"
+      }
+    }
+  ]
+}

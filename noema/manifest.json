@@ -1,0 +1,15 @@
+{
+  "id": "noema-manager",
+  "kind": "manager",
+  "version": "0.2.3",
+  "visibility": "public",
+  "release_target": "common",
+  "release_format": 1,
+  "allowlist": [
+    {"src": "bin/", "dest": "bin/"},
+    {"src": "noema/", "dest": "noema/"},
+    {"src": "README.dist.md", "dest": "README.md"},
+    {"src": "manifest.json", "dest": "noema/manifest.json"},
+    {"src": "LICENSE", "dest": "LICENSE"}
+  ]
+}

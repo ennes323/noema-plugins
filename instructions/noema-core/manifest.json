@@ -1,0 +1,14 @@
+{
+  "id": "noema-core",
+  "kind": "instructions",
+  "version": "0.1.0",
+  "visibility": "public",
+  "release_target": "common",
+  "payload": "noema-core.md",
+  "max_bytes": 4096,
+  "allowlist": [
+    {"src": "noema-core.md", "dest": "instructions/noema-core/noema-core.md"},
+    {"src": "manifest.json", "dest": "instructions/noema-core/manifest.json"}
+  ],
+  "status": "draft"
+}

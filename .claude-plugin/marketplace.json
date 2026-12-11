@@ -1,0 +1,18 @@
+{
+  "name": "noema",
+  "owner": {
+    "name": "ennes323"
+  },
+  "plugins": [
+    {
+      "name": "noema-orchestrate",
+      "source": "./plugins/claude/noema-orchestrate",
+      "description": "Plan, delegate, verify, and integrate multi-agent work with fixed records."
+    },
+    {
+      "name": "noema-docs",
+      "source": "./plugins/claude/noema-docs",
+      "description": "Maintain prescriptive L1-L3 feature specs, trace code impact and test seams offline, and review diffs against contracts."
+    }
+  ]
+}

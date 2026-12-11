@@ -1,0 +1,37 @@
+{
+  "schema": "noema-plan/1",
+  "task_id": "",
+  "objective": "",
+  "base_commit": "",
+  "revision": 1,
+  "limits": {},
+  "checkpoints": [
+    {
+      "id": "<checkpoint-id>",
+      "after_units": [],
+      "before_units": [],
+      "report": "",
+      "approval_required": false
+    }
+  ],
+  "units": [
+    {
+      "id": "<unit-id>",
+      "role": "",
+      "objective": "",
+      "lifecycle": "<persistent | one-shot | fresh-required>",
+      "agent_id": "",
+      "depends_on": [],
+      "inputs": [{"kind": "path", "source": "", "revision": "", "contract": ""}],
+      "outputs": [{"name": "", "contract": ""}],
+      "read_paths": [],
+      "write_paths": [],
+      "protected_paths": [],
+      "resources": [],
+      "acceptance": [{"id": "<R1>", "criterion": ""}],
+      "verification": [{"id": "<V1>", "acceptance_ids": [], "method": "", "expected_evidence": ""}],
+      "assignment": ""
+    }
+  ],
+  "merge_order": []
+}

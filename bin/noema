@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+import sys
+
+sys.dont_write_bytecode = True
+if sys.version_info < (3, 9, 6):
+    print("noema requires Python 3.9.6 or later", file=sys.stderr)
+    raise SystemExit(2)
+
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from noema.cli import main
+
+raise SystemExit(main())
