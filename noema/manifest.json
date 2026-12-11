@@ -1,7 +1,7 @@
 {
   "id": "noema-manager",
   "kind": "manager",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "visibility": "public",
   "release_target": "common",
   "release_format": 1,

@@ -107,7 +107,7 @@ use `invalid_invocation`; filesystem failures use `operation_failed`.
 Clone the distribution into a temporary checkout. Run setup from that checkout.
 
 ~~~sh
-git clone https://github.com/ennes323/noema /tmp/noema-bootstrap
+git clone https://github.com/ennes323/noema-plugins /tmp/noema-bootstrap
 /tmp/noema-bootstrap/bin/noema setup --target both
 ~/.noema/src/bin/noema status
 ~/.noema/src/bin/noema install <ID> --target both
@@ -144,7 +144,7 @@ data. Skills with the same name in Claude, current Codex, or legacy Codex skill
 directories cause a warning. An installed plugin with the same name in another
 marketplace also causes a warning.
 
-Update fetches the default branch of https://github.com/ennes323/noema.
+Update fetches the default branch of https://github.com/ennes323/noema-plugins.
 NOEMA_SOURCE selects a local or alternate Git channel for isolated development
 and tests. It does not affect ownership. Both bare and ordinary local repos
 work. A release must declare release_format 1. The manager supports only that

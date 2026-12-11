@@ -23,7 +23,7 @@ MANIFESTS = {"claude": ".claude-plugin/plugin.json", "codex": ".codex-plugin/plu
 COMMIT = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?$")
-DEFAULT_SOURCE = "https://github.com/ennes323/noema"
+DEFAULT_SOURCE = "https://github.com/ennes323/noema-plugins"
 
 
 def root(paths):
