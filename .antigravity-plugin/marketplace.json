@@ -1,0 +1,23 @@
+{
+  "name": "noema",
+  "owner": {
+    "name": "ennes323"
+  },
+  "plugins": [
+    {
+      "name": "noema-core",
+      "source": "./plugins/antigravity/noema-core",
+      "description": "noema-core working defaults, applied as an always-on rule."
+    },
+    {
+      "name": "noema-orchestrate",
+      "source": "./plugins/antigravity/noema-orchestrate",
+      "description": "Plan, delegate, verify, and integrate multi-agent work with fixed records."
+    },
+    {
+      "name": "noema-docs",
+      "source": "./plugins/antigravity/noema-docs",
+      "description": "Maintain prescriptive L1-L3 feature specs, trace code impact and test seams offline, and review diffs against contracts."
+    }
+  ]
+}

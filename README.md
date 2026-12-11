@@ -1,24 +1,25 @@
 # noema
 
-noema provides native plugins for Claude Code and Codex, plus the `noema-core`
-baseline instructions. Each feature is a separate `noema-*` plugin.
+noema provides native plugins for Claude Code, Codex, and Antigravity (`agy`),
+plus the `noema-core` baseline instructions. Each feature is a separate `noema-*` plugin.
 
 This distribution is generated from an explicit public allowlist. The manager
 ships as `bin/noema` and the `noema/` Python package. It requires Python 3.9 or
 later and uses only the standard library.
 
-Plugin installation uses each CLI's native marketplace commands. Baseline
+Plugin installation uses each CLI's native plugin commands. Baseline
 instructions have a separate lifecycle. Installing a plugin does not install
-instructions.
+instructions. In Antigravity, `noema-core` is the `noema-core` plugin instead;
+install it with `noema install noema-core --target antigravity`.
 
 The distribution is released under the MIT License. See `LICENSE`.
 
 ## Instruction commands
 
 ```sh
-bin/noema instructions install --target claude|codex|both [--mode append|replace] [--drop-block NAME] [--dry-run] [--json]
-bin/noema instructions update --target claude|codex|both [--dry-run] [--json]
-bin/noema instructions remove --target claude|codex|both [--dry-run] [--json]
+bin/noema instructions install --target TARGETS [--mode append|replace] [--drop-block NAME] [--dry-run] [--json]
+bin/noema instructions update --target TARGETS [--dry-run] [--json]
+bin/noema instructions remove --target TARGETS [--dry-run] [--json]
 bin/noema instructions restore BACKUP_ID [--dry-run] [--json]
 ```
 
@@ -40,7 +41,7 @@ install and update with a payload diff. Remove backs up and removes edited
 blocks, with the diff as a warning. Remove leaves an empty Codex file in place
 and deletes an empty Claude rules file. It never restores a prior backup.
 
-`--drop-block NAME` applies only to Codex append, including `--target both`.
+`--drop-block NAME` applies only to Codex append, including `--target claude,codex`.
 It removes exactly one ordered whole-line marker pair after a backup. Names
 match `[A-Za-z0-9][A-Za-z0-9._-]*` and cannot be `noema`. Invalid names, Claude-only
 use, and use with replace exit 2. Missing or malformed marker pairs exit 3.
@@ -62,7 +63,7 @@ backup files and directories are refused.
 
 Dry-run, no-op, and preflight refusals create nothing. A race found by the
 locked re-check can leave `.noema/` and its persistent lock file; it creates no
-backups or target changes. `both` preflights both targets, then applies Claude
+backups or target changes. `claude,codex` preflights both targets, then applies Claude
 before Codex. Failure stops the remaining work and retains completed changes.
 
 ## JSON output
@@ -108,9 +109,9 @@ Clone the distribution into a temporary checkout. Run setup from that checkout.
 
 ~~~sh
 git clone https://github.com/ennes323/noema-plugins /tmp/noema-bootstrap
-/tmp/noema-bootstrap/bin/noema setup --target both
+/tmp/noema-bootstrap/bin/noema setup --target claude,codex
 ~/.noema/src/bin/noema status
-~/.noema/src/bin/noema install <ID> --target both
+~/.noema/src/bin/noema install <ID> --target claude,codex
 ~~~
 
 Replace `<ID>` with a plugin id shown as available by `noema status`.
@@ -123,16 +124,18 @@ Codex 0.161.0 refuses even a listing when that directory is missing. Leaving
 CODEX_HOME unset lets Codex initialize its default directory in a fresh HOME.
 
 ~~~sh
-noema setup --target claude|codex|both [--dry-run] [--json]
-noema status [--target claude|codex|both] [--all] [--json]
-noema install ID... --target claude|codex|both [--dry-run] [--json]
-noema remove ID... --target claude|codex|both [--dry-run] [--json]
-noema update --target claude|codex|both [--remove-deprecated] [--dry-run] [--json]
-noema uninstall --target claude|codex|both [--dry-run] [--json]
+noema setup --target TARGETS [--dry-run] [--json]
+noema status [--target TARGETS] [--all] [--json]
+noema install ID... --target TARGETS [--dry-run] [--json]
+noema remove ID... --target TARGETS [--dry-run] [--json]
+noema update --target TARGETS [--remove-deprecated] [--dry-run] [--json]
+noema uninstall --target TARGETS [--dry-run] [--json]
 ~~~
 
-Status defaults to both targets. It uses existing catalogs, cached channel
-data, and native listings. It never fetches or refreshes. Claude's first native
+`TARGETS` is a comma-separated list of `claude`, `codex`, and `antigravity`,
+such as `claude,codex`. The manager runs the targets in that order. Without
+`--target`, status reads each target whose native CLI is on `PATH`.
+Status uses existing catalogs, cached channel data, and native listings. It never fetches or refreshes. Claude's first native
 plugin listing can create its own configuration, backup and directories in a
 fresh HOME. Noema permits that pinned native initialization (Claude 2.1.292).
 Noema itself writes nothing during status.
@@ -178,6 +181,24 @@ marketplaces are excluded. Dry-run and no-op can report this possible effect;
 the warning does not claim that a refresh occurred. Claude-only update emits
 no Codex cache warning.
 
+Antigravity has no marketplace. Setup publishes the Antigravity catalog in the
+owned root, and that catalog is its registration. Install and update run
+`agy plugin install` on the plugin folder of the active release; agy copies it to
+`~/.gemini/config/plugins/<ID>` and keeps a disabled plugin disabled. Remove
+runs `agy plugin uninstall`. A plugin belongs to noema only when its folder holds
+`.antigravity-plugin/noema.json`. Install refuses an ID that another installed
+plugin already uses, because agy would replace it without notice. Skills with
+the same name in `~/.agents/skills` or in a folder listed in
+`~/.gemini/config/skills.json` cause a warning.
+
+T3 Code runs Antigravity with a config folder per provider under
+`~/.t3/userdata/providers/antigravity/`, and a session loads only that folder's
+plugins. After an Antigravity setup, install, or update, the manager adds
+`config/plugins` as a link to `~/.gemini/config/plugins` in each provider folder
+that has no `plugins` entry. It leaves any other entry and warns with
+`t3_link_conflict`. Status reports each link as `linked`, `missing`, or `other`.
+Restart a running session to load changed plugins.
+
 Ownership requires the noema marketplace's listed source to equal the realpath
 of the owned root. A different source blocks that target. Project and local
 scope installs are read-only. They can share Claude's readFromFolder after a
@@ -214,8 +235,10 @@ with M2 backups and receipts, then unregisters each selected marketplace.
 A visible project or local install keeps that target registered and returns
 exit 1. Any failed step keeps the root. The root, channel mirror and src are
 deleted only after both tools confirm that no marketplace still registers
-the root. A target that was not selected can therefore keep the root.
-Backups, receipts, lock, native caches, hook trust and plugin data remain.
+the root, and the Antigravity catalog is gone. A target that was not selected
+can therefore keep the root.
+Backups, receipts, lock, native caches, hook trust, plugin data and the T3
+provider `plugins` links remain.
 The report separates cache paths and byte sizes from plugin data.
 
 ## Plugin JSON extension
@@ -261,7 +284,7 @@ They are observations, never mutation targets.
 
 Each items entry has action, id (plugin id or null), result, and message
 (null unless failed). Actions are publish, register, refresh, update, install,
-remove, verify, instructions, unregister, and repair. Dry-run can also use the
+remove, verify, instructions, unregister, repair, and t3_link. Dry-run can also use the
 command name as an action. Item result is completed, failed, unattempted,
 noop, or planned. An instructions step has its target's backup_id. Per-item
 success records a completed native step; verification is a separate item.
@@ -273,9 +296,12 @@ Byte sizes sum regular-file sizes without following links. owned is true only
 with source and user-scope evidence from this invocation. Names or directories
 alone are insufficient. Noema never deletes these observations.
 
-Warnings have code, message and optional target, id, replaced_by, marketplace
-or diff. Plugin warning codes are name_collision, deprecated, root_retained,
-codex_foreign_cache_refresh and the M2 codes when uninstall removes instructions.
+Warnings have code, message and optional target, id, replaced_by, marketplace,
+path or diff. Plugin warning codes are name_collision, deprecated, root_retained,
+codex_foreign_cache_refresh, t3_link_conflict and the M2 codes when uninstall
+removes instructions. An Antigravity target entry also has `t3_links`, a list
+of `path` and `state`. A blocking `name_collision` diagnostic refuses an
+Antigravity install over another plugin of the same name.
 The Codex cache warning has target=codex and marketplace=<name>, with one
 top-level warnings entry per eligible marketplace. Text prints each message
 once. Duplicate warnings are suppressed.

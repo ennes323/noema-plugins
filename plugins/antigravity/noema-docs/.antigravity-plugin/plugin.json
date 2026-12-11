@@ -1,0 +1,5 @@
+{
+  "name": "noema-docs",
+  "version": "0.3.1",
+  "description": "Maintain prescriptive L1-L3 feature specs, trace code impact and test seams offline, and review diffs against contracts."
+}

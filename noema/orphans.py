@@ -24,11 +24,15 @@ def size(path):
 
 
 def report(paths, target, marketplaces, installed, owned, result):
-    market_names = {row["name"] for row in marketplaces}
+    if target == "antigravity":
+        # agy keeps no cache or configuration entries apart from the installed copy.
+        return
+    # Only noema identities can be orphans: entries of other marketplaces belong to the harness or the user.
+    missing = "noema" not in {row["name"] for row in marketplaces}
     identities = {row["id"] + "@" + row["marketplace"] for row in installed}
     items = []
     for row in installed:
-        if row["marketplace"] not in market_names:
+        if row["marketplace"] == "noema" and missing:
             items.append({"kind": "plugin_entry", "id": row["id"] + "@" + row["marketplace"],
                           "owned": False, "reason": "marketplace missing; source/scope ownership is unresolved",
                           "fix": "%s plugin %s %s@%s" % (target, "uninstall" if target == "claude" else "remove", row["id"], row["marketplace"])})
@@ -45,13 +49,13 @@ def report(paths, target, marketplaces, installed, owned, result):
                     backup.safe_file(config)
                     value = tomllib.loads(fsops.read_bytes(config).decode())
                     for identity in value.get("plugins", {}):
-                        if "@" in identity and identity.split("@", 1)[1] not in market_names and identity not in identities:
+                        if identity.endswith("@noema") and missing and identity not in identities:
                             items.append({"kind": "plugin_entry", "id": identity, "owned": False,
                                           "reason": "configured marketplace missing; ownership unresolved",
                                           "fix": "codex plugin remove " + identity})
                     for key in value.get("hooks", {}).get("state", {}):
                         identity = key.split(":", 1)[0]
-                        if "@" in identity and identity not in identities:
+                        if identity.endswith("@noema") and identity not in identities:
                             items.append({"kind": "hook_trust", "id": identity, "path": str(config),
                                           "owned": False, "reason": "plugin absent; retained trust is report-only"})
             result["diagnostics"].append({"state": "unknown", "code": "hook_trust_unknown", "target": target,
@@ -65,7 +69,7 @@ def report(paths, target, marketplaces, installed, owned, result):
                 if path.exists():
                     configured.update(release.json_read(path).get(key, {}))
             for identity in sorted(configured - identities):
-                if "@" in identity and identity.split("@", 1)[1] not in market_names:
+                if identity.endswith("@noema") and missing:
                     items.append({"kind": "plugin_entry", "id": identity, "owned": False,
                                   "reason": "native configuration refers to a missing marketplace",
                                   "fix": "claude plugin uninstall " + identity + " --scope user --keep-data"})

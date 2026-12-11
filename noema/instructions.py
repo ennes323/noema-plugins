@@ -7,6 +7,8 @@ import re
 from . import backup, fsops, markers
 from .backup import Blocked, Mutation, Plan
 
+TARGETS = ("claude", "codex")
+
 
 def payload(paths):
     manifest_path = paths.payload / "manifest.json"
@@ -111,7 +113,7 @@ def plan(paths, args):
     if args.operation == "restore":
         return backup.restore_plan(paths, args.backup_id)
     data, version = payload(paths)
-    targets = ("claude", "codex") if args.target == "both" else (args.target,)
+    targets = args.target
     plans, errors = [], []
     for target in targets:
         try:

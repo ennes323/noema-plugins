@@ -14,6 +14,8 @@ from . import release
 
 TIMEOUT = 30
 SHUTDOWN_TIMEOUT = 5
+BINARIES = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
+OWNER_MARKER = ".antigravity-plugin/noema.json"
 
 
 class NativeError(RuntimeError):
@@ -21,9 +23,9 @@ class NativeError(RuntimeError):
 
 
 def executable(target):
-    value = shutil.which(target)
+    value = shutil.which(BINARIES[target])
     if value is None:
-        raise NativeError("%s is not on PATH; install the native CLI" % target)
+        raise NativeError("%s is not on PATH; install the native CLI" % BINARIES[target])
     return value
 
 
@@ -35,11 +37,55 @@ def call(target, *arguments):
         raise NativeError("%s command failed: %s" % (target, exc)) from exc
     if result.returncode:
         raise NativeError("%s %s exited %s: %s" %
-                          (target, " ".join(arguments), result.returncode, result.stderr.strip()))
+                          (BINARIES[target], " ".join(arguments), result.returncode, result.stderr.strip()))
     return result.stdout
 
 
+def owned_payload(path):
+    """True when the installed folder holds the noema ownership marker that the export wrote."""
+    if not isinstance(path, str) or not os.path.isabs(path):
+        return False
+    try:
+        return release.json_read(Path(path) / OWNER_MARKER) == {"marketplace": "noema"}
+    except (OSError, ValueError):
+        return False
+
+
+def antigravity_listing():
+    try:
+        value = json.loads(call("antigravity", "plugin", "list", "--json"))
+        if not isinstance(value, list):
+            raise ValueError("expected native array")
+        items = []
+        for row in value:
+            name = row.get("name") if isinstance(row, dict) else None
+            if not isinstance(name, str) or not name:
+                continue
+            path = row.get("path")
+            if not owned_payload(path):
+                # Antigravity names plugins without a marketplace. Other plugins are read only for their name.
+                source = row.get("source")
+                items.append({"id": name, "marketplace": source if isinstance(source, str) and source else "unknown",
+                              "scope": "user", "version": row.get("version"), "enabled": row.get("enabled"),
+                              "source": None, "read_from_folder": None, "project_path": None, "native": row})
+                continue
+            if (not release.ID.fullmatch(name) or Path(path).name != name
+                    or type(row.get("enabled")) is not bool
+                    or not isinstance(row.get("version"), str) or not release.VERSION.fullmatch(row["version"])):
+                raise ValueError("incomplete noema plugin %s: name/path/version/enabled" % name)
+            items.append({"id": name, "marketplace": "noema", "scope": "user", "version": row["version"],
+                          "enabled": row["enabled"], "source": path, "read_from_folder": path,
+                          "project_path": None, "native": row})
+        return items
+    except (ValueError, TypeError) as exc:
+        raise NativeError("antigravity listing failed or incomplete: %s; inspect agy plugin list --json" % exc) from exc
+
+
 def listing(target, marketplace=False):
+    if target == "antigravity":
+        if marketplace:
+            raise NativeError("Antigravity has no marketplace listing")
+        return antigravity_listing()
     args = ("plugin", "marketplace", "list", "--json") if marketplace else ("plugin", "list", "--json")
     try:
         value = json.loads(call(target, *args))
@@ -140,12 +186,19 @@ def remove_marketplace(target):
     call(target, "plugin", "marketplace", "remove", "noema")
 
 
-def install(target, name):
+def install(target, name, payload=None):
+    if target == "antigravity":
+        # agy copies the release payload; installing again replaces the copy and keeps its enabled state.
+        call(target, "plugin", "install", str(payload))
+        return
     call(target, "plugin", "install" if target == "claude" else "add", name + "@noema",
          *(("--scope", "user") if target == "claude" else ()))
 
 
 def remove(target, name):
+    if target == "antigravity":
+        call(target, "plugin", "uninstall", name)
+        return
     call(target, "plugin", "uninstall" if target == "claude" else "remove", name + "@noema",
          *(("--scope", "user", "--keep-data") if target == "claude" else ()))
 

@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 
-from . import instructions, markers, plugins
+from . import instructions, markers, native, plugins
 from .backup import Blocked
 from .paths import Paths
 
@@ -19,6 +20,17 @@ class Parser(argparse.ArgumentParser):
         raise InvalidInvocation(message)
 
 
+def target_list(choices):
+    def parse(value):
+        names = value.split(",")
+        unknown = [name for name in names if name not in choices]
+        if unknown:
+            raise argparse.ArgumentTypeError("unknown target %r; use a comma-separated list of %s"
+                                             % (unknown[0], ", ".join(choices)))
+        return tuple(name for name in choices if name in names)
+    return parse
+
+
 def parser():
     root = Parser(prog="noema", description="Manage noema releases, native plugins and instructions")
     commands = root.add_subparsers(dest="command", required=True)
@@ -26,8 +38,8 @@ def parser():
         operation = commands.add_parser(name)
         if name in ("install", "remove"):
             operation.add_argument("ids", nargs="+")
-        operation.add_argument("--target", choices=("claude", "codex", "both"),
-                               required=name != "status", default="both" if name == "status" else None)
+        operation.add_argument("--target", type=target_list(plugins.TARGETS), required=name != "status",
+                               metavar="claude,codex,antigravity")
         operation.add_argument("--dry-run", action="store_true")
         operation.add_argument("--json", action="store_true")
         if name == "status":
@@ -41,7 +53,8 @@ def parser():
         if name == "restore":
             operation.add_argument("backup_id")
         else:
-            operation.add_argument("--target", choices=("claude", "codex", "both"), required=True)
+            operation.add_argument("--target", type=target_list(instructions.TARGETS), required=True,
+                                   metavar="claude,codex")
         if name == "install":
             operation.add_argument("--mode", choices=("append", "replace"), default="append")
             operation.add_argument("--drop-block")
@@ -72,8 +85,11 @@ def main(argv=None):
         result["command"] = "instructions " + args.operation if args.command == "instructions" else args.command
         if args.drop_block is not None and (args.drop_block == "noema" or not markers.NAME.fullmatch(args.drop_block)):
             raise InvalidInvocation("--drop-block requires a valid name other than noema")
-        if args.drop_block is not None and (args.target == "claude" or args.mode != "append"):
-            raise InvalidInvocation("--drop-block applies to Codex append (--target codex or both)")
+        if args.drop_block is not None and ("codex" not in args.target or args.mode != "append"):
+            raise InvalidInvocation("--drop-block applies to Codex append (a --target list with codex)")
+        if args.command == "status" and args.target is None:
+            # Without a list, status reads the targets whose native CLI is installed.
+            args.target = tuple(t for t in plugins.TARGETS if shutil.which(native.BINARIES[t])) or plugins.TARGETS
         if args.command == "instructions":
             code = instructions.execute(paths, args, result)
         else:

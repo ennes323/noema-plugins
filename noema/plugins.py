@@ -15,8 +15,11 @@ class IncompleteUninstall(native.NativeError):
     """Retained state prevents completion even without an earlier mutation."""
 
 
+TARGETS = ("claude", "codex", "antigravity")
+
+
 def targets(args):
-    return ("claude", "codex") if args.target == "both" else (args.target,)
+    return args.target
 
 
 def owned_market(paths, row):
@@ -30,8 +33,15 @@ def observe(paths, selected, states, allow_damage=False):
     observations = {}
     for target in selected:
         try:
-            markets = native.listing(target, marketplace=True)
-            registration = next((m for m in markets if m["name"] == "noema"), None)
+            if target == "antigravity":
+                # Antigravity has no marketplace. The published catalog in the owned root registers the release.
+                catalog = release.root(paths) / release.CATALOGS[target]
+                registration = ({"name": "noema", "kind": "local", "source": str(release.root(paths))}
+                                if backup.info(catalog) is not None else None)
+                markets = [registration] if registration else []
+            else:
+                markets = native.listing(target, marketplace=True)
+                registration = next((m for m in markets if m["name"] == "noema"), None)
             if registration and not owned_market(paths, registration):
                 raise Blocked("source_conflict", "noema marketplace has a different source; inspect or rename it manually", target)
             if registration and states[target]["damage"] and not allow_damage:
@@ -42,7 +52,8 @@ def observe(paths, selected, states, allow_damage=False):
             for row in installed:
                 if row["marketplace"] != "noema":
                     continue
-                if registration is None:
+                # An Antigravity plugin is a copy with its own ownership marker; it does not need the registration.
+                if registration is None and target != "antigravity":
                     other.append(row)
                     continue
                 if target == "codex":
@@ -87,7 +98,11 @@ def annotate(paths, args, states, observations, result):
     for target in targets(args):
         observation, state = observations[target], states[target]
         row = entry(target, state, observation)
-        if args.command == "status":
+        if target == "antigravity":
+            row["t3_links"] = t3_links(paths)
+        if args.command == "status" and target == "antigravity":
+            row["noema_core"] = "present" if "noema-core" in observation["owned"] else "absent"
+        elif args.command == "status":
             key = "claude-rules" if target == "claude" else "codex-agents"
             path = paths.known[key][1]
             try:
@@ -124,6 +139,20 @@ def annotate(paths, args, states, observations, result):
                                               "reason": "Claude lists effective project overrides; stored user enabled state is not exposed"})
 
 
+def skill_directories(paths, target):
+    if target != "antigravity":
+        return (paths.claude / "skills", paths.home / ".agents/skills", paths.codex / "skills")
+    directories = [paths.home / ".agents/skills"]
+    try:
+        entries = release.json_read(paths.home / ".gemini/config/skills.json").get("entries", [])
+    except (OSError, ValueError):
+        entries = []
+    for entry in entries if isinstance(entries, list) else ():
+        if isinstance(entry, dict) and isinstance(entry.get("path"), str) and os.path.isabs(entry["path"]):
+            directories.append(Path(entry["path"]))
+    return directories
+
+
 def collisions(paths, target, names, state, observation):
     warnings = []
     for name in names:
@@ -132,7 +161,7 @@ def collisions(paths, target, names, state, observation):
             skills = Path(state["plugins"][name]["path"]) / "skills"
             if skills.is_dir():
                 skill_names.update(p.name for p in skills.iterdir() if p.is_dir() and (p / "SKILL.md").is_file())
-        for directory in (paths.claude / "skills", paths.home / ".agents/skills", paths.codex / "skills"):
+        for directory in skill_directories(paths, target):
             for skill in sorted(skill_names):
                 if (directory / skill).exists():
                     warnings.append({"code": "name_collision", "target": target, "id": name,
@@ -145,8 +174,10 @@ def collisions(paths, target, names, state, observation):
 
 
 def instruction_plans(paths, selected):
-    args = Namespace(operation="remove", target="both" if len(selected) == 2 else selected[0],
-                     mode="append", drop_block=None)
+    selected = tuple(t for t in selected if t in instructions.TARGETS)
+    if not selected:
+        return {}
+    args = Namespace(operation="remove", target=selected, mode="append", drop_block=None)
     return {plan.target: plan for plan in instructions.plan(paths, args)}
 
 
@@ -168,6 +199,11 @@ def preflight(paths, args, states, observations, result):
                                                "replaced_by": state["deprecations"][name]["replaced_by"],
                                                "message": "deprecated plugin; replaced_by=%s" % state["deprecations"][name]["replaced_by"]})
             if args.command == "install":
+                if target == "antigravity":
+                    taken = sorted(r["id"] for r in observed["installed"] if r["marketplace"] != "noema" and r["id"] in args.ids)
+                    if taken:
+                        raise Blocked("name_collision", "agy would replace the plugin of the same name from another source: "
+                                      + ", ".join(taken), target)
                 result["warnings"].extend(collisions(paths, target, args.ids, state, observed))
         if args.command == "update" and any(name not in state["plugins"] for name in observed["owned"]):
             raise Blocked("ownership_unknown", "installed owned plugin is missing from the active catalog", target)
@@ -192,7 +228,8 @@ def needs_work(paths, args, observations, plans):
             return True
         if args.command == "remove" and any(n in observation["owned"] for n in args.ids):
             return True
-        if args.command == "uninstall" and (observation["registration"] or observation["owned"] or plans[target].mutations):
+        if args.command == "uninstall" and (observation["registration"] or observation["owned"]
+                                            or (target in plans and plans[target].mutations)):
             return True
     return args.command == "uninstall" and (release.root(paths).exists() or (paths.storage / "src").is_symlink() or (paths.storage / "channel.git").exists())
 
@@ -201,6 +238,43 @@ def diagnostics(paths, observations, result):
     for target, observation in observations.items():
         orphans.report(paths, target, observation["marketplaces"], observation["installed"],
                        bool(observation["registration"]) or bool(result["owned_ids"].get(target)), result)
+
+
+def t3_links(paths, write=False):
+    """T3 Code runs agy with its own config folder per provider, which loads only its own plugins folder.
+    Link each one to the agy plugins folder so that T3 sessions load the installed plugins."""
+    providers = paths.home / ".t3/userdata/providers/antigravity"
+    plugins = paths.home / ".gemini/config/plugins"
+    rows = []
+    if providers.is_symlink() or not providers.is_dir():
+        return rows
+    for provider in sorted(providers.iterdir()):
+        config = provider / "config"
+        if provider.is_symlink() or config.is_symlink() or not config.is_dir():
+            continue
+        link = config / "plugins"
+        if link.is_symlink() and os.readlink(link) == str(plugins):
+            state = "linked"
+        elif link.is_symlink() or link.exists():
+            state = "other"
+        elif write:
+            os.symlink(str(plugins), link)
+            fsops.sync_dir(config)
+            state = "created"
+        else:
+            state = "missing"
+        rows.append({"path": str(link), "state": state})
+    return rows
+
+
+def link_t3(paths, result):
+    rows = t3_links(paths, write=True)
+    for link in rows:
+        if link["state"] == "other":
+            result["warnings"].append({"code": "t3_link_conflict", "target": "antigravity", "path": link["path"],
+                                       "message": "T3 sessions may not load noema plugins: %s is not a link to "
+                                       "~/.gemini/config/plugins; the manager leaves it unchanged" % link["path"]})
+    return any(link["state"] == "created" for link in rows)
 
 
 def current_report(paths, args, states, observations, result):
@@ -311,16 +385,19 @@ def apply_release(paths, args, states, observations, result, progress, prepared)
     for row in result["targets"]:
         target = row["target"]
         expected = observations[target]["owned"]
-        register = observations[target]["registration"] is None
+        unregistered = observations[target]["registration"] is None
+        # Antigravity has no marketplace. The published catalog is the registration, so it has no register step.
+        register = unregistered and target != "antigravity"
         if args.command == "update":
-            row["items"] = [item("publish"), item("refresh")]
-            if target == "claude":
+            row["items"] = [item("publish")] + ([item("refresh")] if target != "antigravity" else [])
+            if target in ("claude", "antigravity"):
                 row["items"].extend(item("update", name) for name in sorted(expected))
             row["items"].extend(item("remove", name) for name in sorted(expected)
                                 if args.remove_deprecated and name in prepared["deprecations"][target])
             row["items"].append(item("verify"))
         elif args.command == "install":
-            row["items"] = ([item("publish"), item("register")] if register else []) + [item("install", n) for n in args.ids] + [item("verify")]
+            row["items"] = (([item("publish")] if unregistered else []) + ([item("register")] if register else [])
+                            + [item("install", n) for n in args.ids] + [item("verify")])
         else:
             row["items"] = [item("publish")] + ([item("register")] if register else []) + [item("verify")]
         if target in progress.repairs:
@@ -361,13 +438,18 @@ def apply_release(paths, args, states, observations, result, progress, prepared)
                 continue
             publish_step(paths, prepared, row, progress)
             states[target] = state = new_state
-        if register:
+        if register and target != "antigravity":
             progress.run(row, "register", None, lambda: native.add_marketplace(target, release.root(paths)))
         if args.command == "update":
-            progress.run(row, "refresh", None, lambda: native.refresh(target))
+            if target != "antigravity":
+                progress.run(row, "refresh", None, lambda: native.refresh(target))
             if target == "claude":
                 for name in sorted(expected):
                     progress.run(row, "update", name, lambda n=name: native.update_plugin(target, n))
+            elif target == "antigravity":
+                for name in sorted(expected):
+                    progress.run(row, "update", name,
+                                 lambda n=name: native.install(target, n, state["plugins"][n]["path"]))
             removed = []
             if args.remove_deprecated:
                 for name in sorted(set(expected) & set(state["deprecations"])):
@@ -384,7 +466,7 @@ def apply_release(paths, args, states, observations, result, progress, prepared)
                     result["warnings"].append({"code": "deprecated", "target": target, "id": name,
                                                "replaced_by": state["deprecations"][name]["replaced_by"], "message": "installing a deprecated plugin"})
                 result["warnings"].extend(collisions(paths, target, (name,), state, observation))
-                progress.run(row, "install", name, lambda n=name: native.install(target, n))
+                progress.run(row, "install", name, lambda n=name: native.install(target, n, state["plugins"][n]["path"]))
                 expected[name] = {"enabled": True}
             verify_state = copy.deepcopy(state)
             for name, original in observation["owned"].items():
@@ -441,7 +523,11 @@ def apply_uninstall(paths, args, states, observations, result, progress, plans):
         for name in sorted(observations[target]["owned"]):
             progress.run(row, "remove", name, lambda n=name: native.remove(target, n))
     for row in result["targets"]:
-        target, plan = row["target"], plans[row["target"]]
+        target, plan = row["target"], plans.get(row["target"])
+        if plan is None:
+            # Antigravity has no instruction file; noema-core is one of its plugins.
+            next(i for i in row["items"] if i["action"] == "instructions")["result"] = "noop"
+            continue
         result["warnings"].extend(dict(w, target=target) for w in plan.warnings)
         if plan.mutations:
             row["backup_id"] = progress.run(row, "instructions", None, lambda: backup.apply(paths, plan))
@@ -461,7 +547,9 @@ def apply_uninstall(paths, args, states, observations, result, progress, plans):
             def refuse():
                 raise IncompleteUninstall("other-scope installs retain this registration and root")
             progress.run(row, "unregister", None, refuse, mutation=False)
-        if observed["registration"]:
+        if observed["registration"] and target == "antigravity":
+            progress.run(row, "unregister", None, lambda: release.unpublish(paths, target))
+        elif observed["registration"]:
             progress.run(row, "unregister", None, lambda: native.remove_marketplace(target))
         else:
             next(i for i in row["items"] if i["action"] == "unregister")["result"] = "noop"
@@ -470,6 +558,11 @@ def apply_uninstall(paths, args, states, observations, result, progress, plans):
             raise native.NativeError("marketplace remains registered")
         row["result"] = "completed"
     progress.current = None
+    if backup.info(release.root(paths) / release.CATALOGS["antigravity"]) is not None:
+        result["warnings"].append({"code": "root_retained", "target": "antigravity",
+                                   "message": "the Antigravity catalog still registers the owned root"})
+        result["cleanup_result"] = "retained"
+        return
     for target in ("claude", "codex"):
         try:
             markets = native.listing(target, marketplace=True)
@@ -574,7 +667,9 @@ def execute(paths, args, result):
                     intact = release.src_release(paths)
                 except (ValueError, OSError, Blocked):
                     intact = None
-                prepared = prepare(paths, result, from_src=bool(intact))
+                # A release from before Antigravity support has no Antigravity catalog to republish.
+                prepared = prepare(paths, result, from_src=bool(intact) and all(
+                    intact["catalogs"][t] is not None for t in selected))
                 for row in result["targets"]:
                     # inspect retains the release when only src is damaged.
                     # A healthy target catalog must survive repair preflight.
@@ -597,6 +692,10 @@ def execute(paths, args, result):
                 return 0
             if args.command in ("setup", "update", "install"):
                 apply_release(paths, args, states, observations, result, progress, prepared)
+                row = next((r for r in result["targets"] if r["target"] == "antigravity"), None)
+                if row is not None:
+                    created = progress.run(row, "t3_link", None, lambda: link_t3(paths, result), mutation=False)
+                    progress.changed = progress.changed or created
             elif args.command == "remove":
                 apply_remove(paths, args, states, observations, result, progress)
             else:

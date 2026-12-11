@@ -18,8 +18,13 @@ from . import backup, fsops
 from .backup import Blocked
 
 CATALOGS = {"claude": ".claude-plugin/marketplace.json",
-            "codex": ".agents/plugins/marketplace.json"}
-MANIFESTS = {"claude": ".claude-plugin/plugin.json", "codex": ".codex-plugin/plugin.json"}
+            "codex": ".agents/plugins/marketplace.json",
+            "antigravity": ".antigravity-plugin/marketplace.json"}
+MANIFESTS = {"claude": ".claude-plugin/plugin.json", "codex": ".codex-plugin/plugin.json",
+             "antigravity": ".antigravity-plugin/plugin.json"}
+# Releases before Antigravity support have no Antigravity catalog.
+OPTIONAL_CATALOGS = ("antigravity",)
+DEPRECATION_TARGETS = ("claude", "codex")
 COMMIT = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?$")
@@ -160,11 +165,14 @@ def validate(directory):
             raise ValueError("unsupported release_format; supported: 1")
         catalogs, plugins = {}, {}
         for target in CATALOGS:
+            if target in OPTIONAL_CATALOGS and not (directory / CATALOGS[target]).exists():
+                catalogs[target], plugins[target] = None, {}
+                continue
             catalogs[target], plugins[target], _ = read_catalog(directory, target)
-        deprecated = {"claude": {}, "codex": {}}
+        deprecated = {target: {} for target in DEPRECATION_TARGETS}
         if (directory / "deprecations.json").exists():
             deprecated = json_read(directory / "deprecations.json")
-            if set(deprecated) != set(CATALOGS):
+            if set(deprecated) != set(DEPRECATION_TARGETS):
                 raise ValueError("deprecations requires claude and codex objects")
             for target, entries in deprecated.items():
                 if not isinstance(entries, dict):
@@ -174,6 +182,7 @@ def validate(directory):
                             or set(value) != {"replaced_by"} or (value["replaced_by"] is not None
                             and (not isinstance(value["replaced_by"], str) or not ID.fullmatch(value["replaced_by"])))):
                         raise ValueError("invalid deprecated entry: %s" % name)
+        deprecated = dict(deprecated, **{t: {} for t in CATALOGS if t not in deprecated})
         return {"directory": directory, "catalogs": catalogs, "plugins": plugins, "deprecations": deprecated}
     except (OSError, ValueError, Blocked) as exc:
         raise Blocked("invalid_release", "invalid release %s: %s" % (directory, exc)) from exc
@@ -222,10 +231,12 @@ def publish(paths, prepared, target):
     # Recheck payload existence before constructing or publishing the catalog.
     checked = validate(prepared["directory"])
     commit = prepared["directory"].name
+    if checked["catalogs"][target] is None:
+        raise Blocked("invalid_release", "release %s has no %s catalog" % (commit, target), target)
     catalog = copy.deepcopy(checked["catalogs"][target])
     for item in catalog["plugins"]:
         path = "./releases/%s/%s" % (commit, source(item, target))
-        if target == "claude":
+        if target != "codex":
             item["source"] = path
         else:
             item["source"]["path"] = path
@@ -236,6 +247,16 @@ def publish(paths, prepared, target):
         return False
     mkdir(path.parent)
     fsops.atomic_write(path, data, 0o644)
+    return True
+
+
+def unpublish(paths, target):
+    path = root(paths) / CATALOGS[target]
+    backup.safe_file(path)
+    if backup.info(path) is None:
+        return False
+    fsops.unlink(path)
+    fsops.sync_dir(path.parent)
     return True
 
 
@@ -313,10 +334,12 @@ def inspect(paths, targets):
                 commit = prepared["directory"].name
             else:
                 prepared = validate(root(paths) / "releases" / commit)
+            if prepared["catalogs"][target] is None:
+                raise ValueError("release %s has no %s catalog" % (commit, target))
             expected = copy.deepcopy(prepared["catalogs"][target])
             for entry in expected["plugins"]:
                 path = "./releases/%s/%s" % (commit, source(entry, target))
-                if target == "claude":
+                if target != "codex":
                     entry["source"] = path
                 else:
                     entry["source"]["path"] = path
