@@ -12,7 +12,7 @@ import time
 
 from . import release
 
-TIMEOUT = 30
+TIMEOUT = 120
 SHUTDOWN_TIMEOUT = 5
 BINARIES = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
 OWNER_MARKER = ".antigravity-plugin/noema.json"

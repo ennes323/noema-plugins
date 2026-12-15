@@ -62,7 +62,7 @@ def git(paths, *args):
     if args and args[0] == "fetch" and (os.path.exists(source) or source.startswith("file://")):
         command[1:1] = ["-c", "protocol.file.allow=always"]
     try:
-        completed = subprocess.run(command, env=env, capture_output=True, timeout=30)
+        completed = subprocess.run(command, env=env, capture_output=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise Blocked("channel_failed", "release channel command failed: %s" % exc) from exc
     if completed.returncode:
