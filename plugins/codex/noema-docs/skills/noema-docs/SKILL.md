@@ -32,16 +32,18 @@ Run `python3 <skill>/scripts/noema_docs.py <command>` from the project root. Rea
 
 | Command | Use |
 | --- | --- |
-| `list [target]` | List the project, a domain, or a feature. |
-| `show <target>` | Read the contract card. Use `l1`, a domain, a feature ID, or a spec path. |
-| `impact <targets...> [--depth N \| --depth all]` | Find owners and walk reverse `Uses:` relations. |
-| `impact --changed BASE [--depth N \| --depth all]` | Find owners from a working-tree diff or a commit range. |
+| `list [target]` | List the project, a domain, a feature, or work (`work:`, `plan:<plan>`, `work:<id>`). |
+| `show <target>` | Read the contract or work card. Use `l1`, a domain, a feature ID, a plan/work ID, or a path. |
+| `impact <targets...> [--depth N \| --depth all]` | Find owners and walk reverse `Uses:` relations, or preview a plan/work's declared impact. |
+| `impact [plan:<p> \| work:<id>] --changed BASE [--depth N \| --depth all]` | Find owners from a diff, or compare a plan/work's declared scope against the diff. |
 | `lint [DOC... \| --all \| --changed BASE \| --changed-paths FILE] [--strict]` | Check the selected documents and routes. |
-| `new <domain>/<name> --title T --summary S` | Create an L3 document and update its parent catalog. |
-| `catalog <l1 \| domain> [--write]` | Compare or generate a parent catalog. |
-| `template L1 \| L2 \| L3` | Print the layer template. |
+| `new <domain>/<name> \| plan:<p> \| work:<item> \| work:<p>/<item> --title T --summary S` | Create a document from its template and update its parent catalog when applicable. |
+| `catalog <l1 \| domain \| plan:<p>> [--write]` | Compare or generate a parent catalog. |
+| `template L1 \| L2 \| L3 \| PLAN \| WORK` | Print the layer template. |
 
-Read the final count from lint. With `--strict`, exit 1 means there are findings. For `list` and `show`, exit 1 means the target was absent. Exit 2 means the command was unavailable. Read the `unavailable:` line.
+For multi-session handoffs, long-term milestone plans, and declared-vs-actual impact checks, load the `noema-docs-work` skill.
+
+Read the final count from lint. With `--strict`, exit 1 means there are findings. For `list`, `show`, and missing `plan:`/`work:` targets in `impact`, exit 1 means the target was absent. Exit 2 means the command was unavailable. Read the `unavailable:` line.
 
 ## Set up a project
 
@@ -172,7 +174,7 @@ IF a domain changes:
 ```text
 RUN lint --changed <base branch>
 FOR EACH finding:
-    FIX it, also when it is outside the task scope
+    FIX it, also when it is outside the task scope (skip another session's unrelated WIP work document unless asked)
     IF the catalog differs:
         RUN catalog <parent> --write
 REPORT the spec changes that you made outside the task scope

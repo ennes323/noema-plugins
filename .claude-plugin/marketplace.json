@@ -12,7 +12,7 @@
     {
       "name": "noema-docs",
       "source": "./plugins/claude/noema-docs",
-      "description": "Maintain prescriptive L1-L3 feature specs, trace code impact and test seams offline, and review diffs against contracts."
+      "description": "Maintain prescriptive L1-L3 feature specs, plan milestones and work handoffs with declared impact, trace code impact offline, and review diffs against contracts."
     }
   ]
 }

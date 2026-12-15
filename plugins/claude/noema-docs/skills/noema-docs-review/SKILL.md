@@ -28,7 +28,7 @@ READ the diff, affected callers, and data flow
 CHECK general defects and each applicable review axis
 ```
 
-`<skill>` is the directory of this file. Respect the supplied scope in the findings. Use output outside that scope only to trace the effect of an in-scope change.
+`<skill>` is the directory of this file. Respect the supplied scope in the findings. Use output outside that scope only to trace the effect of an in-scope change. If `impact` reports a tracked open Work document for the reviewed scope, use it as reference context for intent and drift without letting it override L1–L3 invariants.
 
 | Axis | What to check | Severity |
 | --- | --- | --- |
