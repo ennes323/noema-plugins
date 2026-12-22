@@ -16,6 +16,8 @@ The plan is one JSON object.
 ## Fields
 
 Every listed field is required unless marked optional.
+Do not add a field that the table does not list.
+Do not repeat a key in an object.
 An em dash means no separate source constraint.
 
 | Field | Type | Empty allowed | Unique | Value |
@@ -30,7 +32,7 @@ An em dash means no separate source constraint.
 | Unit `id` | string | no | yes | — |
 | Unit `role`, `objective`, `agent_id` | string | no | — | — |
 | Unit `lifecycle` | — | — | — | `persistent`, `one-shot`, `fresh-required`. |
-| Optional unit `profile` | object | no | — | Copy of one six-field profile record. |
+| Optional unit `profile` | object | no | — | Copy of one six-field profile record, or owner-fixed values in the same six fields. |
 | Unit `depends_on` | array | yes | — | Unit IDs. |
 | Unit `inputs` | array | yes | — | Pinned inputs only. |
 | Input `contract` | — | no | — | — |
@@ -53,6 +55,7 @@ An em dash means no separate source constraint.
 | Checkpoint `approval_required` | boolean | — | — | — |
 
 Each declared path includes its descendants.
+For owner-fixed values, choose a profile `name` and state the source of the decision in `note`.
 A roster change does not change a unit's profile copy.
 A changed profile copy is a plan declaration change.
 The head's [Revisions](../SKILL.md#revisions) procedure owns revision advancement.
@@ -68,15 +71,58 @@ The head's [Revisions](../SKILL.md#revisions) procedure owns revision advancemen
 | `path` | Repository-relative path. | Commit. |
 | `unit` | Producer unit ID. | empty string |
 
+```text
+FOR EACH input file:
+    IF a direct or transitive dependency creates or changes the file:
+        USE kind unit
+        USE kind path ONLY IF the unit needs the version before that change
+    ELSE:
+        USE kind path
+    IF kind is path:
+        PIN a commit that contains the file
+```
+
 [Assignments](../SKILL.md#assignments) owns binding `unit` inputs to accepted results.
 Pinned inputs are inputs whose exact version a unit's outcome depends on.
 Paths that an agent may merely read are not pinned inputs.
 An exclusive resource is a shared execution resource that two units cannot safely use simultaneously.
 An agent ID identifies one actual conversational instance, not a model, role, or configuration.
 
+## Supervision record
+
+[supervision-template.json](supervision-template.json) supplies the placeholders.
+Keep the record in `supervision.json` alongside `plan.json`.
+Remove placeholder records that have no data.
+Use the listed fields only.
+
+| Field | Value |
+| --- | --- |
+| `schema` | `noema-supervision/1` |
+| `task_id` | The plan's `task_id`. |
+| `runs` | One record per issued assignment revision of a unit. |
+| Run `unit_id`, `agent_id`, `plan_revision`, `assignment_revision` | Values from the issued assignment. |
+| Run `handles` | Each handle that the route returned and each request ID that the head sent, by field name. Each value is a nonempty string. |
+| Run `state` | `running`, `waiting`, `finished`, `failed`, or `cancelled`. Use `waiting` for a question or approval. |
+| Run `result` | The result packet, or the path of its file. Empty until retrieved. |
+| Decision `state` | `pending`, `accepted`, `rejected`, or `withdrawn`. |
+| Decision `artifact_revision` | The commit or described working-tree state that the head judged. |
+| Decision `criteria` | The unit acceptance IDs that the head judged. An accepted decision lists all of them. |
+| Decision `gaps` | Remaining gaps, limits, and next action. Empty if none. |
+| `checkpoints` | One record per reached plan checkpoint. |
+| Checkpoint `report_delivered` | Boolean. |
+| Checkpoint `approval` | Source and date of the owner approval. Empty until given. |
+| Note `kind` | `owner-decision`, `finding`, `head-work`, `gap`, or `other`. |
+| Note `text` | One fact with its source. |
+
+Keep a unit in the plan while its run is open or its result is accepted.
+The plan may omit a unit only when each of its runs meets one of these conditions, without an accepted decision:
+
+- The run failed or was cancelled.
+- The run finished under an earlier plan revision.
+
 ## Checker
 
-[Plan and checker](../SKILL.md#plan-and-checker) owns invocation: `check_plan.py <plan> [--active <unit-id> ...]`.
+[Plan and checker](../SKILL.md#plan-and-checker) owns invocation: `check_plan.py <plan> [--active <unit-id> ...] [--supervision <file>]`.
 Each violation has one stdout line: `<Class>: <message>`.
 Messages name affected units, IDs, and paths.
 Diagnostics escape non-ASCII text for strict output encodings.
@@ -91,7 +137,7 @@ The checker compares paths without regard to letter case.
 
 | Class | Violation |
 | --- | --- |
-| Form | Missing, unreadable, or non-JSON plan; field breaks a structure, type, value, or reference rule, including present `profile` fields. |
+| Form | Missing, unreadable, or non-JSON file; repeated key; unknown field; field breaks a structure, type, value, or reference rule, including present `profile` fields. |
 | Identity | Repeated unit or checkpoint IDs. |
 | Dependencies | Unknown dependency; dependency-only cycle. |
 | Acceptance | Missing acceptance criterion; unknown verification acceptance ID. |
@@ -104,18 +150,20 @@ The checker compares paths without regard to letter case.
 | Checkpoints | Unknown unit; cycle containing a checkpoint edge in combined dependency/checkpoint order, within one checkpoint or across several. |
 | Limits | Present `max_active` is not a positive integer. |
 | Active set | With `--active`: unknown unit; exceeds `max_active`; a unit and one of its dependencies; shared agent ID; Writes, Pinned inputs, or Resources conflict. |
+| Supervision | With `--supervision`: task differs from the plan; undeclared unit outside the conditions above; undeclared checkpoint; repeated assignment revision or checkpoint; run from a later plan revision; open run without a handle; finished run without a result; accepted decision on an unfinished run, without an artifact revision, or without exactly the unit's acceptance IDs. |
 
 A checkpoint edge orders each `after_units` unit before each `before_units` unit of that checkpoint.
-The checker validates supplied declarations only.
+The checker validates supplied declarations and records only.
 The checker does not read the roster.
 The checker does not:
 
 - enforce runtime permissions;
 - detect undeclared writes;
-- verify result acceptance;
+- compare the record with the actual run state;
+- judge whether an accepted result meets its criteria;
 - establish independence.
 
-Revision history and assignment issuance are outside its input.
+Revision history is outside its input.
 The checker does not modify files.
 The only concurrency limit is the plan's `limits.max_active`.
 Omission declares no limit.

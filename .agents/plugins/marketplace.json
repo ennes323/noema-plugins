@@ -17,6 +17,13 @@
         "source": "local",
         "path": "./plugins/codex/noema-docs"
       }
+    },
+    {
+      "name": "noema-playbook",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex/noema-playbook"
+      }
     }
   ]
 }

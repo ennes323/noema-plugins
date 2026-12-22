@@ -25,15 +25,24 @@ RESOLVE paths relative to this skill directory
 IF owner has not designated this session head:
     STOP
 IF resuming a plan:
-    RELOAD the supervision state alongside plan.json
+    RELOAD supervision.json alongside plan.json
+    IF the record is absent or fails the checker:
+        REBUILD it from route records and retained results
+        RECORD each fact that you cannot recover as a gap note
+    FOR EACH run with state running or waiting:
+        OBSERVE its actual state through the route reference
+        UPDATE the record before any dispatch
 ELSE:
     IF the active head harness lacks a native plugin manifest AND needs an override:
         RUN ../noema-roster/scripts/roster.py list --json --head <head>
     ELSE:
         RUN ../noema-roster/scripts/roster.py list --json
     IF roster is invalid OR script fails:
-        REPORT "roster unavailable"
-        PROCEED without profiles
+        REPORT "roster unavailable" and the error
+        KEEP units with owner-fixed or policy-fixed values dispatchable
+        IF another unit needs a model:
+            HOLD its dispatch
+            ASK owner for roster access, fixed values, or approval to proceed without profiles
     ELSE IF roster is absent OR empty:
         PROCEED without profiles
     BUILD graph below
@@ -122,10 +131,15 @@ STEP 4:
     ASSIGN roles
 STEP 5:
     APPLY selection table within restrictions
+    IF fixed values have no matching profile:
+        WRITE them into unit profile under references/plan-contract.md
     IF profile selected:
         COPY ../noema-roster/scripts/roster.py show <name> --json output into unit profile
         USE the same --head selection as roster listing
     SELECT instruction form using "Assignments"
+    IF the noema-playbook skill is available AND one of its modes fits the unit:
+        SELECT that mode
+        ADD each gate of the mode to the unit's acceptance as an observable criterion # for example, the regression test fails before the fix and passes after it
     CHOOSE instance count separately
     IF correlated error matters:
         USE independent or cross-family verification
@@ -145,7 +159,7 @@ STEP 8:
 
 | Condition, in order | Selection |
 | --- | --- |
-| Policy fixes model, route, or settings | Matching profile; otherwise fixed values |
+| Owner or policy fixes model, route, or settings | Matching profile; otherwise fixed values |
 | Profile fits unit | That profile |
 | Otherwise | Model without roster |
 
@@ -154,11 +168,17 @@ STEP 8:
 ```text
 READ references/plan-contract.md
 WRITE plan under that contract
-KEEP a supervision state file alongside plan.json
+IF supervision.json is absent:
+    WRITE it alongside plan.json from references/supervision-template.json
 RECORD pinned inputs only in inputs
 IF checking proposed active set:
     USE --active <unit-id> ...
-RUN python3 scripts/check_plan.py <plan> on current revision
+RUN python3 scripts/check_plan.py <plan> --supervision <supervision.json> on current revision:
+    BEFORE each dispatch
+    BEFORE ending a turn with work remaining
+    BEFORE integration and the final report
+IF a run names an undeclared unit:
+    REVISE the plan to declare the unit OR cancel the run
 IF checker unavailable:
     REPORT validation unverified
 ```
@@ -173,6 +193,7 @@ IF checker unavailable:
 | Present limits.max_active would be exceeded | blocked |
 | Dependency/write/pin/resource conflicts | blocked |
 | Agent ownership, authority, or observed host limits prevent dispatch | blocked |
+| Roster is unavailable, and the unit has neither fixed values nor owner approval to proceed | blocked |
 | Otherwise | ready |
 
 ```text
@@ -223,6 +244,8 @@ IF provider's noema-agent installation is unconfirmed:
 COPY validated plan data
 PLACE each output name and fixed consumer contract in Deliverables
 SEPARATE fixed contracts from delegated choices in Requirements and authority
+IF the unit has a noema-playbook mode:
+    NAME the mode in Requirements and authority # for example, noema-playbook mode: bugfix
 PLACE decided operations/examples in Context
 PLACE stops/unavailable operations in Constraints
 KEEP Acceptance behavioral
@@ -299,7 +322,7 @@ FOR EACH result, including late/replaced runs:
                 RECORD gap/next action
             ELSE:
                 DECIDE acceptance as head
-    RECORD decision separately: Task ID, Unit ID, Agent ID, Plan revision, Assignment revision, artifact revision, criteria judged
+    RECORD the decision in the run's record: state, artifact revision, criteria judged, gaps
     PRESERVE gaps/limits
 BEFORE integration:
     DECIDE accepted outputs and merge_order
@@ -315,9 +338,9 @@ AFTER integration:
 
 | Lifecycle | Selection/reuse | Retirement |
 | --- | --- | --- |
-| persistent | Related later units; same agent while context useful | Triggers below |
+| persistent | Related later units, or rounds with an agent that the owner keeps; same agent while context useful | Triggers below |
 | one-shot | No continuity/independence need; clarification/fix revisions | After revisions |
-| fresh-required | Context procedure below; new instance | — |
+| fresh-required | Independent judgment, including the review that decides final acceptance; context procedure below; new instance | — |
 
 | Response | Persistent-agent triggers |
 | --- | --- |
@@ -345,11 +368,17 @@ FOR EACH fresh-required assignment:
     EXCLUDE prior deliberations, author's conclusions, predecessor handoffs, including inherited context
     IF own judgment returned:
         ALLOW earlier conclusions through later complete assignment revision
-IF host rules forbid continuing a reviewer thread for a new round, as T3 Code does for t3_thread_send:
-    DISPATCH each review, re-check, or comparison round as a new agent instance
-    ASSIGN a new agent ID and advance plan revision when the unit's agent_id changes
-    CARRY prior findings, responses, and unresolved objections in Context after any required independent initial judgment
-    KEEP thread continuation for author/worker fix revisions and non-review persistent units when the host permits it
+FOR EACH review, re-check, or comparison round:
+    IF the round needs an independent judgment:
+        USE a new fresh-required agent
+    ELSE IF the owner keeps the agent across rounds:
+        CONTINUE the same persistent agent when the host permits it
+    ELSE IF host rules default to a new agent, as T3 Code does:
+        USE a new agent
+    IF a new agent takes the round:
+        ASSIGN a new agent ID and advance plan revision when the unit's agent_id changes
+        CARRY prior findings, responses, and unresolved objections in Context after any required independent initial judgment
+KEEP thread continuation for author/worker fix revisions and non-review persistent units when the host permits it
 ```
 
 ## Dispatch
@@ -409,12 +438,20 @@ ELSE:
 ## Supervision
 
 ```text
-FOR EACH run:
-    PERSIST available taskId, childThreadId, childRunId, assignment tuple, and observed state in the supervision file
+FOR EACH run, UPDATE its record in supervision.json:
+    ON dispatch:
+        ADD one run record with the assignment tuple and every returned handle
+    ON each observed state change:
+        SET state
     ON terminal result retrieval:
         PERSIST summary and packet immediately, including results whose retrieval acknowledges delivery
     ON acceptance decision:
-        PERSIST decision against the assignment tuple
+        SET decision
+ON checkpoint report or owner approval:
+    UPDATE the checkpoint record
+ON owner decision, open finding, direct head work, or capability gap:
+    ADD one note
+FOR EACH run:
     IF failed, unfinished, or waiting on question/approval:
         RECORD state
         CHOOSE response: resolve, cancel, report

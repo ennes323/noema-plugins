@@ -33,8 +33,8 @@ Run `python3 <skill>/scripts/noema_docs.py <command>` from the project root. Rea
 | Command | Use |
 | --- | --- |
 | `list [target]` | List the project, a domain, a feature, or work (`work:`, `plan:<plan>`, `work:<id>`). |
-| `show <target>` | Read the contract or work card. Use `l1`, a domain, a feature ID, a plan/work ID, or a path. |
-| `impact <targets...> [--depth N \| --depth all]` | Find owners and walk reverse `Uses:` relations, or preview a plan/work's declared impact. |
+| `show <target>` | Read the contract with its Non-goals and parent Invariants, or the work card. Use `l1`, a domain, a feature ID, a plan/work ID, or a path. |
+| `impact <paths, folders, or IDs...> [--depth N \| --depth all]` | Find owners and walk reverse `Uses:` relations, or preview a plan/work's declared impact. With 3 or more owners, the output omits contract text. |
 | `impact [plan:<p> \| work:<id>] --changed BASE [--depth N \| --depth all]` | Find owners from a diff, or compare a plan/work's declared scope against the diff. |
 | `lint [DOC... \| --all \| --changed BASE \| --changed-paths FILE] [--strict]` | Check the selected documents and routes. |
 | `new <domain>/<name> \| plan:<p> \| work:<item> \| work:<p>/<item> --title T --summary S` | Create a document from its template and update its parent catalog when applicable. |
@@ -43,7 +43,7 @@ Run `python3 <skill>/scripts/noema_docs.py <command>` from the project root. Rea
 
 For multi-session handoffs, long-term milestone plans, and declared-vs-actual impact checks, load the `noema-docs-work` skill.
 
-Read the final count from lint. With `--strict`, exit 1 means there are findings. For `list`, `show`, and missing `plan:`/`work:` targets in `impact`, exit 1 means the target was absent. Exit 2 means the command was unavailable. Read the `unavailable:` line.
+Read the final count from lint. With `--strict`, exit 1 means there are findings. For `list`, `show`, and `impact`, exit 1 means that a target ID was absent. Exit 2 means the command was unavailable. Read the `unavailable:` line.
 
 ## Set up a project
 
@@ -81,7 +81,11 @@ READ the applicable L1, L2, and L3 text with the routed code
 
 ```text
 RUN impact <paths>
-READ the owner, its parent documents, and the routed code
+FOR EACH owner:
+    RUN show <owner>
+    IF show names a command for parent Invariants:
+        RUN that command
+READ the routed code
 IF the existing code already breaks an Invariant:
     READ the code and its Git history
     IF they show that the code is the intended behavior:
@@ -141,6 +145,8 @@ FOR EACH candidate Invariant:
     STATE the harm with Why:
     PUT project-wide and domain-wide promises in L1 and L2, respectively
 WRITE Uses:, Code:, Tests:, and Test seam:
+IF several features use a file AND no single feature owns it:
+    ROUTE the file through the Code: of the domain only
 ```
 
 Keep option tables, exit-code lists, output wording, and internal steps out of Invariants. Keep option tables and nested text out of Surface. Use CLI help for detailed options.
@@ -177,7 +183,15 @@ FOR EACH finding:
     FIX it, also when it is outside the task scope (skip another session's unrelated WIP work document unless asked)
     IF the catalog differs:
         RUN catalog <parent> --write
+FOR EACH feature that lint lists under "code changed, spec unchanged":
+    COMPARE the code change with the Surface, Invariants, Non-goals, and Uses: of the feature
+    IF a spec-edit trigger applies:
+        EDIT the spec
+    ELSE:
+        REPORT "no contract change" for the feature
 REPORT the spec changes that you made outside the task scope
+AFTER you merge a branch, OR IF lint prints "no changed paths":
+    RUN lint --all
 ```
 
 ## Rules
@@ -188,4 +202,4 @@ REPORT the spec changes that you made outside the task scope
 
 ## Limits
 
-The tool checks structure, routes, and links. Read the code and verify consumer behavior to check the truth of an Invariant. A `Uses:` relation needs a live L3 target. Domain routes can cover code before an L3 exists. The tool reads local files and Git metadata. It does not run tests or use the network.
+The tool checks structure, routes, and links. A result of 0 findings does not show that a spec agrees with its code. Read the code and verify consumer behavior to check the truth of an Invariant. A `Uses:` relation needs a live L3 target. Domain routes can cover code before an L3 exists. The tool reads local files and Git metadata. It does not run tests or use the network.

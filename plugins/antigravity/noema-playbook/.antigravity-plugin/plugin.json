@@ -1,0 +1,5 @@
+{
+  "name": "noema-playbook",
+  "version": "0.1.1",
+  "description": "Route non-trivial engineering tasks to focused execution playbooks with explicit gates and checklists."
+}

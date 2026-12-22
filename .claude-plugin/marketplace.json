@@ -13,6 +13,11 @@
       "name": "noema-docs",
       "source": "./plugins/claude/noema-docs",
       "description": "Maintain prescriptive L1-L3 feature specs, plan milestones and work handoffs with declared impact, trace code impact offline, and review diffs against contracts."
+    },
+    {
+      "name": "noema-playbook",
+      "source": "./plugins/claude/noema-playbook",
+      "description": "Route non-trivial engineering tasks to focused execution playbooks with explicit gates and checklists."
     }
   ]
 }

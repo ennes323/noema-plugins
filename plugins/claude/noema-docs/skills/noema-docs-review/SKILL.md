@@ -37,6 +37,8 @@ CHECK general defects and each applicable review axis
 | 3. Contract Drift or Spec Bloat | Truly unrouted new code (R7), a missing Surface, Invariant, or Uses change, or spec text that adds option-by-option prose, exit-code tables, internal helper names, or branch-by-branch detail. | Minor. Use major if the spec now misleads consumers. |
 | 4. Reckless Testing & Dead Guards | A new or changed test mirrors implementation, pins hashes or bytes, checks only keyword substrings, or has no assertion that fails for a broken promise or bug. Check for guards added solely for impossible test inputs. | Minor when there is no current wrong output. |
 
+For axis 3, compare each feature under `code changed, spec unchanged` in the lint output with its code change. An entry is a candidate, not a finding.
+
 Always run axis 4, including in repositories without a spec. Inspect assertions and name a plausible broken behavior. If execution against the base is needed to determine whether the test catches that behavior, record the check under Unverified.
 
 ## Report

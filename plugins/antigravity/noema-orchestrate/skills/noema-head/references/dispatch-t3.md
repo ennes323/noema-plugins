@@ -96,7 +96,7 @@ Use `t3_thread_launch` only when the owner asks for a new top-level thread. Reus
 | `childThreadId` | Backing conversation |
 | `childRunId` | Original run |
 
-Persist each handle separately in the supervision state file alongside `plan.json`.
+Persist each handle under its field name in the run's `handles` in `supervision.json`.
 Bind the handles to the agent ID and assignment tuple.
 Persist each follow-up's new `taskId` with its own assignment.
 
@@ -104,12 +104,14 @@ Persist each follow-up's new `taskId` with its own assignment.
 
 ```text
 FOR EACH review, re-check, or reviewer comparison round:
-    ASSIGN a new agent ID
-    ADVANCE plan revision when the unit's agent_id changes
-    INCLUDE prior findings, responses, and unresolved objections in Context after any required independent initial judgment
-    CALL delegate_task
-    NEVER USE t3_thread_send for the round
-FOR EACH author/worker one-shot fix revision or non-review persistent follow-up:
+    IF the owner keeps this persistent agent AND the round needs no independent judgment:
+        CONTINUE the agent through the follow-up procedure below
+    ELSE:
+        ASSIGN a new agent ID
+        ADVANCE plan revision when the unit's agent_id changes
+        INCLUDE prior findings, responses, and unresolved objections in Context after any required independent initial judgment
+        CALL delegate_task
+FOR EACH author/worker one-shot fix revision or persistent follow-up, including a kept agent's round:
     IF childThreadId is usable:
         SEND full incremented assignment via t3_thread_send with threadId: childThreadId, mode: "queue", and stable tuple-derived clientRequestId
         RECHECK skill loading
@@ -197,7 +199,7 @@ Reading the terminal `summary` through `task_status` marks it delivered.
 ```text
 AFTER terminal completion is observed:
     READ summary with task_status if retrieval is needed
-    PERSIST summary, available handles, and assignment tuple immediately in the supervision state file
+    PERSIST summary, available handles, and assignment tuple immediately in supervision.json
 REQUIRE full noema-result/1 packet
 MATCH task, unit, agent, plan revision, and assignment revision
 PERSIST packet, late/partial output, and acceptance decision against the assignment tuple

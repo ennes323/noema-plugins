@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate declarations in one noema-plan/1 plan without modifying files."""
+"""Validate one noema-plan/1 plan and its optional supervision record without modifying files."""
 
 import argparse
 import json
@@ -7,6 +7,11 @@ import ntpath
 from pathlib import PurePosixPath
 import re
 import sys
+
+
+RUN_STATES = ("running", "waiting", "finished", "failed", "cancelled")
+DECISION_STATES = ("pending", "accepted", "rejected", "withdrawn")
+NOTE_KINDS = ("owner-decision", "finding", "head-work", "gap", "other")
 
 
 class PlanObject(dict):
@@ -76,14 +81,26 @@ class Checker:
     def add(self, category, message):
         self.violations.append("{}: {}".format(category, escaped(message)))
 
-    def record(self, value, fields, location):
+    def repeated(self, value, location):
+        for key in dict.fromkeys(getattr(value, "duplicate_keys", ())):
+            self.add("Form", "{} repeats key {!r}".format(location, key))
+
+    def record(self, value, fields, location, optional=()):
         if not isinstance(value, dict):
             self.add("Form", "{} must be an object".format(location))
             return {}
+        self.repeated(value, location)
         for field in fields:
             if field not in value:
                 self.add("Form", "{}.{} is required".format(location, field))
+        for field in value:
+            if field not in fields and field not in optional:
+                self.add("Form", "{} has unknown field {!r}".format(location, field))
         return value
+
+    def choice(self, record, key, choices, location):
+        if record.get(key) not in choices:
+            self.add("Form", "{}.{} must be one of {}".format(location, key, ", ".join(choices)))
 
     def string(self, record, key, location, allow_empty=False):
         value = record.get(key)
@@ -131,12 +148,7 @@ class Checker:
         profile = self.record(value, fields, location)
         if not isinstance(value, dict):
             return False
-        for label, item in ((location, profile), (location + ".settings", profile.get("settings"))):
-            for key in getattr(item, "duplicate_keys", ()):
-                self.add("Form", "{} repeats key {!r}".format(label, key))
-        for field in profile:
-            if field not in fields:
-                self.add("Form", "{}.{} is not a profile field".format(location, field))
+        self.repeated(profile.get("settings"), location + ".settings")
         if "name" in profile:
             name = profile["name"]
             if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", name):
@@ -175,7 +187,7 @@ class Checker:
             self.string(plan, field, "plan")
         if not positive_integer(plan.get("revision")):
             self.add("Form", "plan.revision must be an integer of at least 1")
-        limits = self.record(plan.get("limits"), (), "plan.limits")
+        limits = self.record(plan.get("limits"), (), "plan.limits", optional=("max_active",))
         maximum = limits.get("max_active")
         if "max_active" in limits and not positive_integer(maximum):
             self.add("Limits", "plan.limits.max_active must be a positive integer")
@@ -189,15 +201,17 @@ class Checker:
             self.add("Form", "plan.units must be nonempty")
         for index, raw in enumerate(raw_units):
             location = "unit[{}]".format(index)
+            if isinstance(raw, dict):
+                location += " ({!r})".format(raw.get("id"))
             unit = self.record(raw, (
                 "id", "role", "objective", "lifecycle", "agent_id", "depends_on",
                 "inputs", "outputs", "read_paths", "write_paths", "protected_paths",
-                "resources", "acceptance", "verification", "assignment"), location)
+                "resources", "acceptance", "verification", "assignment"), location,
+                optional=("profile",))
             for field in ("id", "role", "objective", "agent_id"):
                 self.string(unit, field, location)
             ident = unit.get("id")
             self.unique(ident, unit_ids, "Identity", location)
-            location += " ({!r})".format(ident)
             profile_valid = ("profile" not in unit
                              or self.profile(unit["profile"], location + ".profile"))
             lifecycle = unit.get("lifecycle")
@@ -380,11 +394,116 @@ class Checker:
                     ", ".join(map(repr, sorted(active_set))), len(active_set), maximum))
         return self.violations
 
+    def check_supervision(self, value, plan):
+        """Compare recorded runs, decisions, and checkpoints with the plan that declares them."""
+        plan = plan if isinstance(plan, dict) else {}
+        log = self.record(value, ("schema", "task_id", "runs", "checkpoints", "notes"), "supervision")
+        if log.get("schema") != "noema-supervision/1":
+            self.add("Form", "supervision.schema must be 'noema-supervision/1'")
+        if log.get("task_id") != plan.get("task_id"):
+            self.add("Supervision", "record names task {!r}, plan declares {!r}".format(
+                log.get("task_id"), plan.get("task_id")))
+
+        def declared(key):
+            items = plan.get(key)
+            return {item["id"]: item for item in (items if isinstance(items, list) else ())
+                    if isinstance(item, dict) and nonempty(item.get("id"))}
+
+        units = declared("units")
+        issued = set()
+        for index, raw in enumerate(self.array(log, "runs", "supervision")):
+            label = "run[{}]".format(index)
+            if isinstance(raw, dict):
+                label += " ({!r})".format(raw.get("unit_id"))
+            run = self.record(raw, (
+                "unit_id", "agent_id", "plan_revision", "assignment_revision",
+                "handles", "state", "result", "decision"), label)
+            for field in ("unit_id", "agent_id"):
+                self.string(run, field, label)
+            self.string(run, "result", label, allow_empty=True)
+            for field in ("plan_revision", "assignment_revision"):
+                if not positive_integer(run.get(field)):
+                    self.add("Form", "{}.{} must be an integer of at least 1".format(label, field))
+            state = run.get("state")
+            self.choice(run, "state", RUN_STATES, label)
+            handles = run.get("handles")
+            if not isinstance(handles, dict):
+                self.add("Form", "{}.handles must be an object".format(label))
+            else:
+                self.repeated(handles, label + ".handles")
+                for key in handles:
+                    self.string(handles, key, label + ".handles")
+                if not handles and state in ("running", "waiting"):
+                    self.add("Supervision", "{} is {} without a handle".format(label, state))
+            if state == "finished" and run.get("result") == "":
+                self.add("Supervision", "{} is finished without a result".format(label))
+
+            unit_id = run.get("unit_id")
+            verdict = run.get("decision")
+            verdict = verdict.get("state") if isinstance(verdict, dict) else None
+            # A plan may omit a unit whose run was abandoned, or finished before a replan.
+            closed = verdict != "accepted" and (
+                state in ("failed", "cancelled")
+                or state == "finished" and run.get("plan_revision") != plan.get("revision"))
+            if nonempty(unit_id):
+                if unit_id not in units and not closed:
+                    self.add("Supervision", "{} names a unit that the plan does not declare".format(label))
+                issue = (unit_id, run.get("assignment_revision"))
+                if positive_integer(issue[1]):
+                    if issue in issued:
+                        self.add("Supervision", "{} repeats assignment revision {}".format(label, issue[1]))
+                    issued.add(issue)
+            if (positive_integer(run.get("plan_revision")) and positive_integer(plan.get("revision"))
+                    and run["plan_revision"] > plan["revision"]):
+                self.add("Supervision", "{} used plan revision {}, later than plan revision {}".format(
+                    label, run["plan_revision"], plan["revision"]))
+
+            label += ".decision"
+            decision = self.record(run.get("decision"), (
+                "state", "artifact_revision", "criteria", "gaps"), label)
+            self.choice(decision, "state", DECISION_STATES, label)
+            for field in ("artifact_revision", "gaps"):
+                self.string(decision, field, label, allow_empty=True)
+            judged = self.strings(decision, "criteria", label)
+            if decision.get("state") == "accepted":
+                if state != "finished":
+                    self.add("Supervision", "{} accepts a run that is not finished".format(label))
+                if decision.get("artifact_revision") == "":
+                    self.add("Supervision", "{} accepts a result without an artifact revision".format(label))
+                if unit_id in units:
+                    acceptance = units[unit_id].get("acceptance")
+                    criteria = {item["id"] for item in (acceptance if isinstance(acceptance, list) else ())
+                                if isinstance(item, dict) and nonempty(item.get("id"))}
+                    for ident in sorted(criteria - set(judged)):
+                        self.add("Supervision", "{} accepts a result without judging criterion {!r}".format(label, ident))
+                    for ident in sorted(set(judged) - criteria):
+                        self.add("Supervision", "{} names unknown criterion {!r}".format(label, ident))
+
+        checkpoints = declared("checkpoints")
+        reached = set()
+        for index, raw in enumerate(self.array(log, "checkpoints", "supervision")):
+            label = "supervision.checkpoints[{}]".format(index)
+            item = self.record(raw, ("id", "report_delivered", "approval"), label)
+            self.string(item, "id", label)
+            self.unique(item.get("id"), reached, "Supervision", label)
+            if nonempty(item.get("id")) and item["id"] not in checkpoints:
+                self.add("Supervision", "{} names undeclared ID {!r}".format(label, item["id"]))
+            if type(item.get("report_delivered")) is not bool:
+                self.add("Form", "{}.report_delivered must be a boolean".format(label))
+            self.string(item, "approval", label, allow_empty=True)
+        for index, raw in enumerate(self.array(log, "notes", "supervision")):
+            label = "supervision.notes[{}]".format(index)
+            item = self.record(raw, ("kind", "text"), label)
+            self.choice(item, "kind", NOTE_KINDS, label)
+            self.string(item, "text", label)
+        return self.violations
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", help="JSON plan to read")
     parser.add_argument("--active", nargs="+", metavar="unit-id", help="units proposed to run together")
+    parser.add_argument("--supervision", metavar="file", help="noema-supervision/1 record to compare with the plan")
     args = parser.parse_args(argv)
     try:
         with open(args.plan, encoding="utf-8") as stream:
@@ -393,6 +512,14 @@ def main(argv=None):
         print(escaped("Form: cannot read plan {!r}: {!r}".format(args.plan, error)))
         return 1
     violations = Checker().check(plan, args.active)
+    if args.supervision is not None:
+        try:
+            with open(args.supervision, encoding="utf-8") as stream:
+                record = json.load(stream, object_pairs_hook=PlanObject)
+        except (OSError, ValueError, RecursionError) as error:
+            violations.append(escaped("Form: cannot read supervision {!r}: {!r}".format(args.supervision, error)))
+        else:
+            violations += Checker().check_supervision(record, plan)
     for violation in violations:
         print(violation)
     return 1 if violations else 0

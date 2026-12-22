@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """In-memory noema-docs reader and CLI (Python 3.9)."""
 import argparse
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
@@ -32,6 +32,8 @@ FEATURE = SLUG + '/' + SLUG
 PLAN_ID = r'plan:' + SLUG
 WORK_STANDALONE_ID = r'work:' + SLUG
 WORK_MILESTONE_ID = r'work:' + SLUG + '/' + SLUG
+CARD_LIMIT = 2  # More owners than this make impact output too long to read.
+INHERITED_LIMIT = 4000  # Characters of one parent's Invariants that show repeats.
 TEMPLATES = Path(__file__).resolve().parent.parent / 'templates'
 
 
@@ -798,16 +800,30 @@ def write_catalog(index, doc):
 def changed_paths(index, base):
     if not base or base.startswith('-'):
         raise Unavailable('BASE must be a revision, not a git option')
+
+    def git(*command):
+        return subprocess.run(['git', '-C', str(index.root), *command], capture_output=True)
+
+    single = '..' not in base
+    if single:
+        # Later commits on BASE are not changes of this branch.
+        fork = git('merge-base', base, 'HEAD')
+        if not fork.returncode:
+            base = os.fsdecode(fork.stdout).strip()
     commands = [['diff', '--name-only', '-z', '--no-renames', base, '--']]
-    if '..' not in base:
+    if single:
         commands.append(['ls-files', '-z', '--others', '--exclude-standard'])
     paths = set()
     for command in commands:
-        result = subprocess.run(['git', '-C', str(index.root), *command], capture_output=True)
+        result = git(*command)
         if result.returncode:
             raise Unavailable('git changed-path query failed: ' + os.fsdecode(result.stderr).strip())
         paths.update(os.fsdecode(path) for path in result.stdout.split(b'\0') if path)
     return paths
+
+
+def print_no_changes(source):
+    print(f'no changed paths in {source}: nothing was compared')
 
 
 def walk(index, seeds, depth):
@@ -829,11 +845,53 @@ def header(doc):
     return f'{doc.id}  {doc.path}  {doc.title} — {doc.summary or "-"}'
 
 
-def print_section(doc, name, label):
+def print_lines(label, lines):
     print(label)
-    lines = [token.text.rstrip() for _, token in doc.body(name) if token.text.strip()]
     for line in lines or ['-']:
         print('  ' + line)
+
+
+def section_lines(doc, name):
+    return [token.text.rstrip() for _, token in doc.body(name) if token.text.strip()]
+
+
+def print_section(doc, name, label):
+    print_lines(label, section_lines(doc, name))
+
+
+def nongoals_lines(doc):
+    """Return the inline value and the lines or bullets that continue it."""
+    lines = []
+    for start, value in doc.fields['Non-goals']:
+        if value:
+            lines.append(value)
+        gap = False
+        for token in doc.tokens[start:]:
+            if not token.text.strip():
+                gap = True
+                continue
+            item = re.match(r'^(?:- \S| {2,}\S|\t)', token.text)
+            if atx_heading(token)[0] or field_at(token)[0] or (gap and not item):
+                break
+            lines.append(token.text.rstrip())
+    return lines
+
+
+def print_inherited(index, doc):
+    """Print the Invariants of each parent, or the command that prints a long one."""
+    parents = [index.docs[index.l1]]
+    if doc.layer == 'L3':
+        parents.insert(0, index.by_id[doc.domain])
+    for parent in parents:
+        lines = section_lines(parent, 'Invariants')
+        if lines in ([], ['None.']):
+            continue
+        label = f'inherited invariants from {parent.id} ({parent.path})'
+        size = sum(len(line) + 1 for line in lines)
+        if size > INHERITED_LIMIT:
+            print(f'{label}: {size} characters -> run `show {parent.id}`')
+        else:
+            print_lines(label, lines)
 
 
 def print_feature(doc, *, impact_card=False):
@@ -880,6 +938,9 @@ def show(index, target):
         return 0
     form = 'legacy' if doc.form in LEGACY_FORMS else doc.form or '-'
     print(f'layer {doc.layer}  domain {doc.domain or "-"}  form {form}')
+    nongoals = nongoals_lines(doc)
+    if nongoals or doc.layer != 'L2':
+        print_lines('non-goals', nongoals)
     if doc.layer == 'L3':
         print_feature(doc)
         print('uses ' + (', '.join(sorted(doc.uses)) or 'none'))
@@ -893,6 +954,8 @@ def show(index, target):
             print('code ' + (', '.join(value for _, value in doc.fields['Code']) or '-'))
         children = 'domains' if doc.layer == 'L1' else 'features'
         print(f'{children} {sum(1 for _ in index.children(doc))}')
+    if doc.layer != 'L1':
+        print_inherited(index, doc)
     return 0
 
 
@@ -982,16 +1045,28 @@ def list_target(index, target):
     return 0
 
 
-def print_impact_cards(index, features, domains, depth):
+def print_impact_cards(index, features, domains, shared, depth):
+    """Print owners, then dependents. A shared domain has a changed file with only an L2 route."""
+    full = len(features) + len(domains) <= CARD_LIMIT
     for ident in sorted(features):
         doc = index.by_id[ident]
         print(f'owner {ident} ({doc.path})')
-        print_feature(doc, impact_card=True)
+        if full:
+            print_feature(doc, impact_card=True)
     for ident in sorted(domains):
         doc = index.by_id[ident]
         print(f'domain-owner {ident} ({doc.path}) [no L3 feature]')
-        print_section(doc, 'Invariants', 'Invariants:')
+        if full:
+            print_section(doc, 'Invariants', 'Invariants:')
+    if not full:
+        print(f'contracts omitted for {len(features) + len(domains)} owners: run `show <id>` for each owner')
+    # Any feature of the domain can use a shared file, so each one starts a reverse walk.
+    members = {child.id: domain for domain in shared for child in index.children(index.by_id[domain])}
     chains, cut = walk(index, features, depth)
+    shared_chains, shared_cut = walk(index, members, depth)
+    for ident, chain in shared_chains.items():
+        chains.setdefault(ident, [members[chain[0]], *chain])
+    cut = (cut | shared_cut) - chains.keys()
     for ident in sorted(chains.keys() - features):
         print(f'affected {ident} ({index.by_id[ident].path})  chain: ' + ' -> '.join(chains[ident]))
     if cut:
@@ -1045,7 +1120,9 @@ def impact_work_changed(index, work_doc, base, depth):
                 declared_patterns.append(pat)
 
     paths = sorted(changed_paths(index, base))
-    features, domains, specs, changed_work = set(), set(), set(), set()
+    if not paths:
+        print_no_changes(base)
+    features, domains, shared, specs, changed_work = set(), set(), set(), set(), set()
     actual_non_work = []
     actual_specs, actual_owners = set(), set()
     matched_items, undeclared = set(), set()
@@ -1069,6 +1146,7 @@ def impact_work_changed(index, work_doc, base, depth):
             domain_owners = [doc.id] if doc.layer == 'L2' else []
         else:
             owners, domain_owners = index.owners(path)
+            shared.update(domain_owners)
         features.update(owners)
         domains.update(domain_owners)
         actual_owners.update(owners)
@@ -1108,7 +1186,7 @@ def impact_work_changed(index, work_doc, base, depth):
         print('changed specs: ' + ', '.join(sorted(specs)))
     if changed_work:
         print('changed work: ' + ', '.join(sorted(changed_work)))
-    print_impact_cards(index, features, domains, depth)
+    print_impact_cards(index, features, domains, shared, depth)
 
     untouched = set()
     touched_specs = actual_specs | actual_owners
@@ -1126,6 +1204,16 @@ def impact_work_changed(index, work_doc, base, depth):
     return 0
 
 
+def is_absent(index, target):
+    """An ID that names no document, file, or route is a typing error, not a planned file."""
+    if index.lookup(target) is not None:
+        return False
+    if target.startswith(('plan:', 'work:')):
+        return True
+    return (valid_spec_target(target) and not (index.root / target).exists()
+            and not any(index.owners(target)))
+
+
 def impact(index, targets, base, depth):
     if targets and base is not None:
         doc = index.lookup(targets[0])
@@ -1139,15 +1227,49 @@ def impact(index, targets, base, depth):
         return impact_work_changed(index, doc, base, depth)
 
     changed = base is not None
+    absent = [] if changed else [target for target in targets if is_absent(index, target)]
+    if absent:
+        for target in absent:
+            print('not found: ' + target, file=sys.stderr)
+        return 1
     paths = sorted(changed_paths(index, base)) if changed else targets
-    features, domains, specs, changed_work = set(), set(), set(), set()
+    if changed and not paths:
+        print_no_changes(base)
+    features, domains, shared, specs, changed_work = set(), set(), set(), set(), set()
     concrete_paths, explicit_work = [], set()
     hit_l1 = False
+
+    def route_group(label, files):
+        """Print one route line for the files of a folder or glob."""
+        nonlocal hit_l1
+        group_features, group_domains, group_l1, unrouted = set(), set(), False, []
+        for file in files:
+            owners, domain_owners, is_l1 = route_planned_path(index, file)
+            group_features.update(owners)
+            group_domains.update(domain_owners)
+            if file not in index.docs:
+                shared.update(domain_owners)
+            group_l1 = group_l1 or is_l1
+            if not owners and not domain_owners and not is_l1:
+                unrouted.append(file)
+            concrete_paths.append(file)
+        features.update(group_features)
+        domains.update(group_domains)
+        hit_l1 = hit_l1 or group_l1
+        labels = sorted(group_features) + [
+            f'{owner} [domain route only; no L3 feature]' for owner in sorted(group_domains)]
+        if group_l1:
+            labels.append('l1')
+        if labels:
+            print(f'route {label} -> {", ".join(labels)}')
+        code_unrouted = [file for file in unrouted if index.in_code(file)]
+        for file in code_unrouted:
+            print('unrouted: ' + file)
+        if unrouted and not labels and not code_unrouted:
+            print('unrouted: ' + label)
+
     for target in paths:
         doc = index.lookup(target) if not changed else (index.docs.get(target) or index.work_docs.get(target))
-        if doc is None and not changed and target.startswith(('plan:', 'work:')):
-            print('not found: ' + target, file=sys.stderr)
-            return 1
         if doc and doc.is_work_layer and not changed:
             items_to_walk = work_items_for_impact(index, doc)
             if not items_to_walk:
@@ -1176,35 +1298,14 @@ def impact(index, targets, base, depth):
                         if not matched_files:
                             print('no match yet: ' + pat)
                             continue
-                        pat_feats, pat_doms, pat_l1, pat_unrouted = set(), set(), False, []
-                        for matched in matched_files:
-                            o, d, is_l1 = route_planned_path(index, matched)
-                            pat_feats.update(o)
-                            pat_doms.update(d)
-                            pat_l1 = pat_l1 or is_l1
-                            if not o and not d and not is_l1:
-                                pat_unrouted.append(matched)
-                            concrete_paths.append(matched)
-                        features.update(pat_feats)
-                        domains.update(pat_doms)
-                        hit_l1 = hit_l1 or pat_l1
-                        labels = sorted(pat_feats) + [
-                            f'{owner} [domain route only; no L3 feature]' for owner in sorted(pat_doms)]
-                        if pat_l1:
-                            labels.append('l1')
-                        if labels:
-                            print(f'route {pat} -> {", ".join(labels)}')
-                        if pat_unrouted:
-                            code_unrouted = [u for u in pat_unrouted if index.in_code(u)]
-                            for u in code_unrouted:
-                                print('unrouted: ' + u)
-                            if not labels and not code_unrouted:
-                                print('unrouted: ' + pat)
+                        route_group(pat, matched_files)
                     else:
                         concrete_paths.append(pat)
                         owners, domain_owners, is_l1 = route_planned_path(index, pat)
                         features.update(owners)
                         domains.update(domain_owners)
+                        if pat not in index.docs:
+                            shared.update(domain_owners)
                         hit_l1 = hit_l1 or is_l1
                         if owners or domain_owners:
                             labels = owners or [
@@ -1219,6 +1320,13 @@ def impact(index, targets, base, depth):
             continue
         path = index.relative(doc.path if doc else target)
         if not scan_path(path):
+            continue
+        if not changed and (index.root / path).is_dir():
+            files = sorted(file for file in index.files() if Path(file).is_relative_to(path))
+            if files:
+                route_group(path + '/', files)
+            else:
+                print('no files in: ' + path + '/')
             continue
         wid = index.work_id(path)
         if changed and wid:
@@ -1235,6 +1343,7 @@ def impact(index, targets, base, depth):
                 hit_l1 = True
         else:
             owners, domain_owners = index.owners(path)
+            shared.update(domain_owners)
         features.update(owners)
         domains.update(domain_owners)
         if owners or domain_owners:
@@ -1249,7 +1358,7 @@ def impact(index, targets, base, depth):
         print('changed specs: ' + ', '.join(sorted(specs)))
     if changed_work:
         print('changed work: ' + ', '.join(sorted(changed_work)))
-    print_impact_cards(index, features, domains, depth)
+    print_impact_cards(index, features, domains, shared, depth)
     print_related_work(index, features, domains, hit_l1, concrete_paths, exclude_ids=explicit_work)
     return 0
 
@@ -1617,6 +1726,16 @@ def lint_scope(index, args, changed):
     return scope, parent_catalogs
 
 
+def stale_candidates(index, changed):
+    """Count the changed code files of each feature whose own spec did not change."""
+    result = Counter()
+    for path in changed:
+        for ident in index.owners(path, include_tests=False)[0]:
+            if index.by_id[ident].path not in changed:
+                result[ident] += 1
+    return result
+
+
 def lint(index, args):
     changed = None
     if args.changed is not None:
@@ -1700,6 +1819,13 @@ def lint(index, args):
         print(f'{path}:{line}: R{rule} {message} -> {fix}')
     if domain_only:
         print(f'domain-only changed code (no L3 feature): {domain_only} files ({", ".join(sorted(routed_domains))})')
+    candidates = stale_candidates(index, changed or ())
+    if candidates:
+        print(f'code changed, spec unchanged: {len(candidates)} features (compare each spec with its code)')
+        for ident, count in sorted(candidates.items()):
+            print(f'  {ident} ({index.by_id[ident].path})  changed code files: {count}')
+    if changed is not None and not changed:
+        print_no_changes(args.changed if args.changed is not None else args.changed_paths)
     docs = [all_docs[path] for path in scope | parent_catalogs if path in all_docs]
     modern = sum(doc.modern for doc in docs)
     legacy = sum(not doc.is_work_layer and doc.form in LEGACY_FORMS for doc in docs)

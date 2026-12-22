@@ -1,6 +1,6 @@
 {
   "name": "noema-docs",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Maintain prescriptive L1-L3 feature specs, plan milestones and work handoffs with declared impact, trace code impact offline, and review diffs against contracts.",
   "skills": "./skills/"
 }

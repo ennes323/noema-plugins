@@ -1,0 +1,23 @@
+{
+  "schema": "noema-supervision/1",
+  "task_id": "",
+  "runs": [
+    {
+      "unit_id": "<unit-id>",
+      "agent_id": "",
+      "plan_revision": 1,
+      "assignment_revision": 1,
+      "handles": {},
+      "state": "<running | waiting | finished | failed | cancelled>",
+      "result": "",
+      "decision": {
+        "state": "<pending | accepted | rejected | withdrawn>",
+        "artifact_revision": "",
+        "criteria": [],
+        "gaps": ""
+      }
+    }
+  ],
+  "checkpoints": [{"id": "<checkpoint-id>", "report_delivered": false, "approval": ""}],
+  "notes": [{"kind": "<owner-decision | finding | head-work | gap | other>", "text": ""}]
+}
